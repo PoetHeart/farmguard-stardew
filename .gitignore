@@ -1,0 +1,19 @@
+# Secrets (NEVER commit real API keys)
+.env
+.env.*
+!.env.example
+
+# .NET / C# build outputs
+FarmGuardMod/bin/
+FarmGuardMod/obj/
+*.user
+*.suo
+.vs/
+
+# Python caches
+**/__pycache__/
+*.py[cod]
+.venv/
+
+# macOS
+.DS_Store
