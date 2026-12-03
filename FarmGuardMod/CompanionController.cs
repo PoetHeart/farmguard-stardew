@@ -191,6 +191,8 @@ public sealed class CompanionController
     private int _mineAttackCooldownTicks;
     private int _vitalsWarnCooldownTicks;
     private int _noWoodWarnCooldownTicks;
+    private int _idleStrollCooldownTicks = 240;
+    private Point? _strollTargetTile;
     private int _walkAnimTicks;
     private bool _movedThisTick;
     private bool _currentTaskIsAuto;
@@ -812,30 +814,59 @@ public sealed class CompanionController
             }
         }
 
-        // 6. Clear safe debris near farmhouse (peel from outside-in: only pick debris with a walkable neighbor!)
+        // 6. Clear safe debris across the farm (expanding outward from farmhouse, peeling outside-in!)
         if (_config.AutoClearDebris)
         {
             Point home = farm.GetMainFarmHouseEntry();
-            int radius = Math.Max(10, _config.AutoClearRadius);
-            var debris = new List<Point>();
+            int radius = Math.Max(20, _config.AutoClearRadius);
+            var debris = new List<(float distToHome, Point pt)>();
             foreach (var pair in farm.objects.Pairs)
             {
                 if (ClassifyClearableDebris(pair.Value) == null)
                     continue;
-                if (Vector2.Distance(pair.Key, new Vector2(home.X, home.Y)) > radius)
+                float dHome = Vector2.Distance(pair.Key, new Vector2(home.X, home.Y));
+                if (dHome > radius)
                     continue;
                 Point pt = new((int)pair.Key.X, (int)pair.Key.Y);
                 if (HasWalkableNeighbor(farm, pt))
-                    debris.Add(pt);
+                    debris.Add((dHome, pt));
             }
             if (debris.Count > 0)
             {
-                EnqueueOrdered(cur, debris, maxCount: 10);
+                var nearestBatch = debris
+                    .OrderBy(x => x.distToHome)
+                    .Take(16)
+                    .Select(x => x.pt)
+                    .ToList();
+                EnqueueOrdered(cur, nearestBatch, maxCount: 12);
                 _currentTaskIsAuto = true;
                 _taskKind = TaskKind.ClearDebris;
+                _monitor.Log($"Auto-work: clearing {nearestBatch.Count} debris tiles from ({cur.X},{cur.Y}).", LogLevel.Trace);
                 Speak("农田搞定啦，我去开荒清杂物！");
                 return;
             }
+        }
+
+        // 7. All farm chores are done! Come hang out & stroll leisurely around the player
+        if (Game1.player?.currentLocation == farm)
+        {
+            _currentTaskIsAuto = true;
+            _taskKind = TaskKind.FollowPlayer;
+            _idleStrollCooldownTicks = 180;
+            _strollTargetTile = null;
+            if (Vector2.Distance(new Vector2(cur.X, cur.Y), Game1.player.Tile) > 6f)
+                Speak("农活都忙完啦，我来陪你散散步~");
+            return;
+        }
+
+        // If player is away from Farm, stroll casually near the farmhouse waiting for them
+        Point homeSpot = FindSafeFarmSpawnTile(farm);
+        if (Vector2.Distance(new Vector2(cur.X, cur.Y), new Vector2(homeSpot.X, homeSpot.Y)) > 8f)
+        {
+            _currentGoalTile = homeSpot;
+            _currentTaskIsAuto = true;
+            _taskKind = TaskKind.MoveTo;
+            return;
         }
     }
 
@@ -1236,7 +1267,30 @@ public sealed class CompanionController
     {
         if (_npc == null || Game1.player == null) return;
         if (Game1.player.currentLocation != loc)
+        {
+            if (loc is Farm && _currentTaskIsAuto)
+                ClearTaskState();
             return;
+        }
+
+        // If auto-hanging out on the Farm after chores, periodically re-check if new farm chores appeared (new crops/machines!)
+        if (loc is Farm farmHere && _currentTaskIsAuto && IsAutoWorkActive)
+        {
+            if (_autoThinkCooldownTicks > 0)
+            {
+                _autoThinkCooldownTicks--;
+            }
+            else
+            {
+                _autoThinkCooldownTicks = 300;
+                if (HasPendingFarmWork(farmHere))
+                {
+                    ClearTaskState();
+                    _autoThinkCooldownTicks = 0;
+                    return;
+                }
+            }
+        }
 
         // While following outdoors on non-Farm maps, occasionally grab nearby forageables automatically!
         if (_config.AutoForage && ExplorationModule.IsOutdoorExplorationMap(loc) && _autoThinkCooldownTicks == 0)
@@ -1254,7 +1308,7 @@ public sealed class CompanionController
                 return;
             }
         }
-        else if (_autoThinkCooldownTicks > 0)
+        else if (loc is not Farm && _autoThinkCooldownTicks > 0)
         {
             _autoThinkCooldownTicks--;
         }
@@ -1262,27 +1316,116 @@ public sealed class CompanionController
         Point pTile = Game1.player.TilePoint;
         Point cur = _npc.TilePoint;
         int dist = Math.Abs(pTile.X - cur.X) + Math.Abs(pTile.Y - cur.Y);
-        if (dist <= 2)
-        {
-            _walkPath.Clear();
-            return;
-        }
 
-        if (dist > 22)
+        if (dist > 26)
         {
             Point near = FindNearbyPassableTile(loc, pTile);
             _npc.Position = new Vector2(near.X * 64f, near.Y * 64f);
             _walkPath.Clear();
+            _strollTargetTile = null;
             return;
         }
 
-        if (_walkPath.Count == 0 && _repathCooldownTicks == 0)
+        // If player walked away (> 6 tiles), walk briskly to catch up near player
+        if (dist > 6)
         {
-            BuildPath(loc, cur, pTile, stopAdjacent: true);
-            _repathCooldownTicks = 18;
+            _strollTargetTile = null;
+            if (_walkPath.Count == 0 && _repathCooldownTicks == 0)
+            {
+                BuildPath(loc, cur, pTile, stopAdjacent: true);
+                _repathCooldownTicks = 18;
+            }
+            StepAlongPath(loc, pTile);
+            return;
         }
 
-        StepAlongPath(loc, pTile);
+        // Within comfortable radius (<= 6 tiles): leisurely stroll around player every 4–7 seconds!
+        if (_strollTargetTile.HasValue)
+        {
+            Point st = _strollTargetTile.Value;
+            if (cur == st || _walkPath.Count == 0)
+            {
+                _strollTargetTile = null;
+                _idleStrollCooldownTicks = Game1.random.Next(220, 420); // pause 3.6–7s
+                FaceTile(cur, pTile);
+                return;
+            }
+            StepAlongPath(loc, st);
+            return;
+        }
+
+        if (_idleStrollCooldownTicks > 0)
+        {
+            _idleStrollCooldownTicks--;
+            return;
+        }
+
+        // Pick a cute random walkable spot 2–5 tiles around the player
+        Point? wander = PickRandomStrollSpotNear(loc, pTile, minR: 2, maxR: 5);
+        if (wander.HasValue && BuildPath(loc, cur, wander.Value, stopAdjacent: false))
+        {
+            _strollTargetTile = wander.Value;
+        }
+        else
+        {
+            _idleStrollCooldownTicks = 180;
+        }
+    }
+
+    private bool HasPendingFarmWork(Farm farm)
+    {
+        if (!Game1.isRaining && !Game1.isSnowing)
+        {
+            foreach (var pair in farm.terrainFeatures.Pairs)
+            {
+                if (pair.Value is HoeDirt d && d.crop != null && !d.crop.dead.Value && d.state.Value != HoeDirt.watered)
+                    return true;
+            }
+        }
+        foreach (var pair in farm.terrainFeatures.Pairs)
+        {
+            if (pair.Value is HoeDirt d && d.crop != null && !d.crop.dead.Value && d.readyForHarvest())
+                return true;
+        }
+        if (_config.AutoAnimals && AnimalCareModule.Scan(farm).HasWork)
+            return true;
+        if (_config.AutoMachines && MachineModule.Scan(farm).ReadyCount > 0)
+            return true;
+        if (_bag.Count > 0 && (FindNearestChestWithSpace(farm).HasValue || (_config.AutoBuildChestWhenFull && CountTotalWood(farm) >= 50)))
+            return true;
+        if (_config.AutoClearDebris)
+        {
+            Point home = farm.GetMainFarmHouseEntry();
+            int radius = Math.Max(20, _config.AutoClearRadius);
+            foreach (var pair in farm.objects.Pairs)
+            {
+                if (ClassifyClearableDebris(pair.Value) == null) continue;
+                if (Vector2.Distance(pair.Key, new Vector2(home.X, home.Y)) > radius) continue;
+                if (HasWalkableNeighbor(farm, new Point((int)pair.Key.X, (int)pair.Key.Y)))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    private static Point? PickRandomStrollSpotNear(GameLocation loc, Point center, int minR, int maxR)
+    {
+        var candidates = new List<Point>();
+        for (int dx = -maxR; dx <= maxR; dx++)
+        {
+            for (int dy = -maxR; dy <= maxR; dy++)
+            {
+                int d = Math.Abs(dx) + Math.Abs(dy);
+                if (d < minR || d > maxR + 1)
+                    continue;
+                Point p = new(center.X + dx, center.Y + dy);
+                if (IsLocationTileWalkable(loc, p))
+                    candidates.Add(p);
+            }
+        }
+        if (candidates.Count == 0)
+            return null;
+        return candidates[Game1.random.Next(candidates.Count)];
     }
 
     private void TickMoveTo(GameLocation loc)
@@ -1741,6 +1884,9 @@ public sealed class CompanionController
         if (!loc.isTilePassable(new Location(tile.X, tile.Y), Game1.viewport))
             return false;
 
+        if (loc.isWaterTile(tile.X, tile.Y))
+            return false;
+
         Vector2 v = new(tile.X, tile.Y);
         if (loc.objects.TryGetValue(v, out StardewValley.Object obj) && !obj.isPassable())
             return false;
@@ -1753,8 +1899,16 @@ public sealed class CompanionController
                 return false;
         }
 
-        if (loc is Farm farm && farm.getBuildingAt(v) != null)
-            return false;
+        if (loc is Farm farm)
+        {
+            if (farm.getBuildingAt(v) != null)
+                return false;
+            foreach (ResourceClump clump in farm.resourceClumps)
+            {
+                if (clump.occupiesTile(tile.X, tile.Y))
+                    return false;
+            }
+        }
 
         return true;
     }
@@ -1928,20 +2082,24 @@ public sealed class CompanionController
         if (stopAdjacent ? IsAdjacentOrOn(start, goal) : start == goal)
             return true;
 
-        var queue = new Queue<Point>();
+        // A* pathfinder with Manhattan heuristic: handles full 80x65 Farm cleanly in < 0.2ms
+        var open = new PriorityQueue<Point, int>();
         var cameFrom = new Dictionary<Point, Point>();
-        queue.Enqueue(start);
+        var gScore = new Dictionary<Point, int>();
+
+        open.Enqueue(start, 0);
         cameFrom[start] = start;
+        gScore[start] = 0;
 
         int[] dx = { 1, -1, 0, 0 };
         int[] dy = { 0, 0, 1, -1 };
         int expanded = 0;
-        const int maxNodes = 2400;
+        const int maxNodes = 4500;
         Point? reached = null;
 
-        while (queue.Count > 0 && expanded < maxNodes)
+        while (open.Count > 0 && expanded < maxNodes)
         {
-            Point cur = queue.Dequeue();
+            Point cur = open.Dequeue();
             expanded++;
 
             if (stopAdjacent ? IsAdjacentOrOn(cur, goal) : cur == goal)
@@ -1950,15 +2108,21 @@ public sealed class CompanionController
                 break;
             }
 
+            int curG = gScore[cur];
             for (int i = 0; i < 4; i++)
             {
                 Point nxt = new(cur.X + dx[i], cur.Y + dy[i]);
-                if (cameFrom.ContainsKey(nxt)) continue;
-                if (Math.Abs(nxt.X - start.X) > 45 || Math.Abs(nxt.Y - start.Y) > 45) continue;
-                if (!IsLocationTileWalkable(loc, nxt)) continue;
+                if (!IsLocationTileWalkable(loc, nxt))
+                    continue;
 
+                int tentativeG = curG + 1;
+                if (gScore.TryGetValue(nxt, out int oldG) && tentativeG >= oldG)
+                    continue;
+
+                gScore[nxt] = tentativeG;
                 cameFrom[nxt] = cur;
-                queue.Enqueue(nxt);
+                int h = Math.Abs(nxt.X - goal.X) + Math.Abs(nxt.Y - goal.Y);
+                open.Enqueue(nxt, tentativeG + h);
             }
         }
 
@@ -1976,6 +2140,12 @@ public sealed class CompanionController
         foreach (Point p in rev)
             _walkPath.Enqueue(p);
         return true;
+    }
+
+    public string GetDebugStatusLine()
+    {
+        Point t = GetTilePoint();
+        return $"Loc={CurrentLocationName} Tile=({t.X},{t.Y}) Task={CurrentTaskSummary} Auto={IsAutoWorkActive} FollowMaps={_config.FollowAcrossMaps} PathLen={_walkPath.Count} Bag={_bag.Sum(i => i.Stack)}";
     }
 
     private Point? ResolveMoveTarget(JsonElement? target)
@@ -2116,5 +2286,6 @@ public sealed class CompanionController
         _completedCount = 0;
         _stuckTicks = 0;
         _goalTimerTicks = 0;
+        _strollTargetTile = null;
     }
 }

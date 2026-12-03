@@ -49,6 +49,11 @@ public sealed class ModEntry : Mod
             "Send a message directly to FarmGuard AI companion. Usage: fg 帮我浇水",
             OnConsoleCommand);
 
+        helper.ConsoleCommands.Add(
+            "fgstatus",
+            "Print live position, task, and pathfinding status of FarmGuard AI companion.",
+            (_, _) => Monitor.Log(_companion.GetDebugStatusLine(), LogLevel.Info));
+
         Monitor.Log($"FarmGuard AI Companion loaded! BrainUrl={_config.BrainUrl}, DirectChat={_config.DirectChatEnabled}", LogLevel.Info);
     }
 
