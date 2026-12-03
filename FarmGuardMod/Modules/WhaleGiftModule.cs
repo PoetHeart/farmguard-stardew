@@ -63,6 +63,103 @@ public static class WhaleGiftModule
         "超级大惊喜！大肥鱼藏了好久的「{0}」，送给你啦！"
     };
 
+    private static readonly string[] SneakCheatBubbles =
+    {
+        "嘿嘿... 趁你没看见，蓝鲸小魔法发动~",
+        "（鬼鬼祟祟掀开围裙口袋...）",
+        "嘘~ 偷偷用鲸鱼尾巴甩点好东西出来！",
+        "（左右张望）现在背对着我，偷偷开个小挂~"
+    };
+
+    private static readonly string[] CaughtCuteLines =
+    {
+        "呀——！被发现啦！诶嘿~ (・ω<)☆",
+        "呜哇转身好快！大、大肥鱼什么都没干哦，给你比个心♡",
+        "诶嘿嘿~ 刚才是鲸鱼尾巴自己动的，不算作弊嘛(｡>﹏<｡)",
+        "啊！被抓个正着... 哼，卖个萌蒙混过关！(≧◡≦)♡",
+        "嘘——！蓝鲸女仆的小秘密被你看光啦，诶嘿~"
+    };
+
+    public static string PickCaughtCuteLine()
+    {
+        return CaughtCuteLines[Game1.random.Next(CaughtCuteLines.Length)];
+    }
+
+    public static (bool cheated, string bubble, string itemSummary) PerformBackTurnedSneakCheat(
+        NPC npc,
+        GameLocation loc,
+        ref int giftsDroppedToday,
+        int maxDailyGifts)
+    {
+        string whisper = SneakCheatBubbles[Game1.random.Next(SneakCheatBubbles.Length)];
+        Vector2 originPx = new(npc.Position.X + 32f, npc.Position.Y + 32f);
+
+        // Visual + subtle audio tell so the player notices out of the corner of their eye!
+        loc.playSound("waterSlosh", npc.Tile);
+        loc.temporarySprites.Add(new TemporaryAnimatedSprite(
+            28,
+            new Vector2(npc.Position.X, npc.Position.Y - 16f),
+            Color.DeepSkyBlue,
+            8,
+            false,
+            65f));
+
+        // 1. On Farm: if there are unwatered crops nearby (within 10 tiles), whale-spray up to 6 of them at once!
+        if (loc is Farm farm && !Game1.isRaining && !Game1.isSnowing)
+        {
+            int sprayed = 0;
+            foreach (var pair in farm.terrainFeatures.Pairs)
+            {
+                if (sprayed >= 6) break;
+                if (Vector2.Distance(pair.Key, npc.Tile) > 10f) continue;
+                if (pair.Value is StardewValley.TerrainFeatures.HoeDirt dirt
+                    && dirt.crop != null
+                    && !dirt.crop.dead.Value
+                    && dirt.state.Value != StardewValley.TerrainFeatures.HoeDirt.watered)
+                {
+                    dirt.state.Value = StardewValley.TerrainFeatures.HoeDirt.watered;
+                    farm.temporarySprites.Add(new TemporaryAnimatedSprite(
+                        13, new Vector2(pair.Key.X * 64f, pair.Key.Y * 64f), Color.LightSkyBlue, 8, false, 55f));
+                    sprayed++;
+                }
+            }
+            if (sprayed > 0)
+                return (true, $"嘿嘿... 趁你背对着我，蓝鲸喷水一口气浇了 {sprayed} 块地~", $"蓝鲸喷水浇了{sprayed}块地");
+        }
+
+        // 2. Otherwise sneakily conjure a shiny reward right onto the ground!
+        if (giftsDroppedToday < maxDailyGifts + 3)
+        {
+            double roll = Game1.random.NextDouble();
+            Item cheatItem;
+            if (roll < 0.03)
+                cheatItem = ItemRegistry.Create("(O)74", 1); // Prismatic Shard
+            else if (roll < 0.28)
+            {
+                var pick = RareGifts[Game1.random.Next(RareGifts.Length)];
+                cheatItem = ItemRegistry.Create(pick.id, 1);
+            }
+            else if (roll < 0.65)
+            {
+                var pick = OceanGifts[Game1.random.Next(OceanGifts.Length)];
+                cheatItem = ItemRegistry.Create(pick.id, 1);
+            }
+            else
+            {
+                var pick = CommonGifts[Game1.random.Next(CommonGifts.Length)];
+                cheatItem = ItemRegistry.Create(pick.id, Game1.random.Next(pick.minQty, pick.maxQty + 1));
+            }
+
+            int dir = Game1.player != null ? GetDirectionToward(npc.TilePoint, Game1.player.TilePoint) : 2;
+            Game1.createItemDebris(cheatItem, originPx, dir, loc);
+            giftsDroppedToday++;
+            string summary = cheatItem.Stack > 1 ? $"{cheatItem.DisplayName} x{cheatItem.Stack}" : cheatItem.DisplayName;
+            return (true, whisper, summary);
+        }
+
+        return (true, whisper, "蓝鲸小魔法");
+    }
+
     public static (bool dropped, string? message) TryDropRandomGift(
         NPC npc,
         GameLocation loc,

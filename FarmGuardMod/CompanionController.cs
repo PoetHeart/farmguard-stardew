@@ -23,6 +23,7 @@ public sealed class FarmGuardNpc : NPC
     private readonly float _hdScale;
 
     public int WalkAnimFrame { get; set; }
+    public int CuteReactionTicks { get; set; }
 
     public FarmGuardNpc(
         AnimatedSprite sprite,
@@ -81,16 +82,25 @@ public sealed class FarmGuardNpc : NPC
                 Math.Max(0f, layerDepth - 0.0001f));
         }
 
+        float cuteHopOffset = 0f;
+        float cuteTilt = 0f;
+        if (CuteReactionTicks > 0)
+        {
+            // Adorable double-hop & playful head-tilt wiggle when caught acting cute!
+            cuteHopOffset = -Math.Abs((float)Math.Sin(CuteReactionTicks * 0.28f)) * 14f;
+            cuteTilt = (float)Math.Sin(CuteReactionTicks * 0.42f) * 0.09f;
+        }
+
         Vector2 drawScreen = Game1.GlobalToLocal(
             Game1.viewport,
-            new Vector2(this.Position.X + 32f, this.Position.Y + 58f + this.yJumpOffset));
+            new Vector2(this.Position.X + 32f, this.Position.Y + 58f + this.yJumpOffset + cuteHopOffset));
 
         b.Draw(
             _hdSheet,
             drawScreen,
             src,
             Color.White * alpha,
-            0f,
+            cuteTilt,
             new Vector2(64f, 123f),
             _hdScale,
             SpriteEffects.None,
@@ -194,6 +204,10 @@ public sealed class CompanionController
     private int _idleStrollCooldownTicks = 240;
     private int _giftCooldownTicks = 1200;
     private int _giftsDroppedToday;
+    private int _backTurnedTicks;
+    private int _sneakCheatWindowTicks;
+    private int _sneakCheatCooldownTicks = 300;
+    private bool _isSneakCheatingNow;
     private Point? _strollTargetTile;
     private int _walkAnimTicks;
     private bool _movedThisTick;
@@ -622,6 +636,27 @@ public sealed class CompanionController
 
         if (_giftCooldownTicks > 0)
             _giftCooldownTicks--;
+
+        if (_sneakCheatCooldownTicks > 0)
+            _sneakCheatCooldownTicks--;
+
+        if (_npc.CuteReactionTicks > 0)
+        {
+            _npc.CuteReactionTicks--;
+            if (_npc.CuteReactionTicks % 15 == 0 && Game1.player?.currentLocation == loc)
+            {
+                loc.temporarySprites.Add(new TemporaryAnimatedSprite(
+                    10,
+                    new Vector2(_npc.Position.X + Game1.random.Next(-20, 44), _npc.Position.Y - 48f + Game1.random.Next(-20, 16)),
+                    Color.HotPink,
+                    8,
+                    false,
+                    60f));
+            }
+        }
+
+        // Back-turned sneaky cheat & quick-turn cute catch detector!
+        TickBackTurnedSneakAndCatch(loc);
 
         // Auto-join fishing if 大肥鱼 is with player near water and player casts a rod!
         if (_taskKind is TaskKind.FollowPlayer or TaskKind.Idle
@@ -1449,6 +1484,95 @@ public sealed class CompanionController
         {
             Speak(msg);
             _chatAnnounce(msg);
+        }
+    }
+
+    private void TickBackTurnedSneakAndCatch(GameLocation loc)
+    {
+        if (_npc == null || Game1.player == null || Game1.player.currentLocation != loc)
+        {
+            _backTurnedTicks = 0;
+            _isSneakCheatingNow = false;
+            _sneakCheatWindowTicks = 0;
+            return;
+        }
+
+        Point pTile = Game1.player.TilePoint;
+        Point cTile = _npc.TilePoint;
+        float dist = Vector2.Distance(new Vector2(pTile.X, pTile.Y), new Vector2(cTile.X, cTile.Y));
+
+        if (dist < 1.2f || dist > 12f)
+        {
+            _backTurnedTicks = 0;
+            if (_sneakCheatWindowTicks > 0) _sneakCheatWindowTicks--;
+            if (_sneakCheatWindowTicks <= 0) _isSneakCheatingNow = false;
+            return;
+        }
+
+        // Compute dot product of player's facing vector vs vector from player -> 大肥鱼
+        int fx = Game1.player.FacingDirection switch { 1 => 1, 3 => -1, _ => 0 };
+        int fy = Game1.player.FacingDirection switch { 2 => 1, 0 => -1, _ => 0 };
+        float dx = cTile.X - pTile.X;
+        float dy = cTile.Y - pTile.Y;
+        float dot = dx * fx + dy * fy;
+
+        bool backTurned = dot < -0.4f;
+        bool facingHer = dot > 0.4f;
+
+        // 1. If she JUST sneaked a cheat and you quickly spin around to face her -> CAUGHT BEING ADORABLE!
+        if (_isSneakCheatingNow)
+        {
+            _sneakCheatWindowTicks--;
+            if (facingHer)
+            {
+                _isSneakCheatingNow = false;
+                _sneakCheatWindowTicks = 0;
+                _backTurnedTicks = 0;
+
+                FaceTile(cTile, pTile);
+                _npc.CuteReactionTicks = 90; // ~1.5s joyful double-hop + wiggle + pink sparkles!
+                _npc.doEmote(20);            // Heart emote!
+                _npc.jump();
+                loc.playSound("dwop", _npc.Tile);
+                loc.playSound("give_gift", _npc.Tile);
+
+                string cuteLine = WhaleGiftModule.PickCaughtCuteLine();
+                Speak(cuteLine);
+                _chatAnnounce(cuteLine);
+                return;
+            }
+            if (_sneakCheatWindowTicks <= 0)
+            {
+                _isSneakCheatingNow = false;
+            }
+            return;
+        }
+
+        // 2. While your back is turned to her (1.2s), she sneaks a blue-whale cheat!
+        if (backTurned && _sneakCheatCooldownTicks == 0 && _config.RandomGiftsEnabled)
+        {
+            _backTurnedTicks++;
+            if (_backTurnedTicks >= 75) // ~1.25 seconds of back turned
+            {
+                _backTurnedTicks = 0;
+                _sneakCheatCooldownTicks = 1100; // ~18s cooldown before next sneak
+
+                var (cheated, bubble, summary) = WhaleGiftModule.PerformBackTurnedSneakCheat(
+                    _npc, loc, ref _giftsDroppedToday, _config.MaxDailyGifts);
+
+                if (cheated)
+                {
+                    _isSneakCheatingNow = true;
+                    _sneakCheatWindowTicks = 240; // 4.0 seconds to spin around and catch her!
+                    _fishingState.RecentlyCheated = true;
+                    _fishingState.LastCheatItem = summary;
+                    Speak(bubble);
+                }
+            }
+        }
+        else if (!backTurned)
+        {
+            _backTurnedTicks = 0;
         }
     }
 
