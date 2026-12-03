@@ -233,9 +233,10 @@ public sealed class ModEntry : Mod
             ApplyBrainResponse(resp);
         }
 
-        // Poll chatBox every 6 ticks (~10 times/sec) for new player chat messages
+        // Poll chatBox every 6 ticks (~10 times/sec) for new player chat messages & keep macOS IME anchored
         if (e.IsMultipleOf(6))
         {
+            MacImeFix.UpdateIfActive();
             PollChatBox();
         }
     }
