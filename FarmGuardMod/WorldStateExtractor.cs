@@ -98,9 +98,10 @@ public static class WorldStateExtractor
                     continue;
 
                 float dist = Vector2.Distance(pair.Key, new Vector2(home.X, home.Y));
-                if (dist <= radius)
+                float distPlayer = player.currentLocation == farm ? Vector2.Distance(pair.Key, player.Tile) : float.MaxValue;
+                if (dist <= radius || distPlayer <= 16f)
                 {
-                    debrisCandidates.Add((dist, new DebrisSnapshot
+                    debrisCandidates.Add((Math.Min(dist, distPlayer), new DebrisSnapshot
                     {
                         X = (int)pair.Key.X,
                         Y = (int)pair.Key.Y,

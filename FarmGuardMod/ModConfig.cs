@@ -31,6 +31,8 @@ public sealed class ModConfig
     public bool AutoTrashCans { get; set; } = true;
     public bool WhaleFishingBuff { get; set; } = true;
     public bool MineCombatAssist { get; set; } = true;
-    public int AutoClearRadius { get; set; } = 95;
+    public bool RandomGiftsEnabled { get; set; } = true;
+    public int MaxDailyGifts { get; set; } = 5;
+    public int AutoClearRadius { get; set; } = 28;
     public float MoveSpeed { get; set; } = 3.2f;
 }

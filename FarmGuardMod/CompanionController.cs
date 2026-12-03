@@ -192,6 +192,8 @@ public sealed class CompanionController
     private int _vitalsWarnCooldownTicks;
     private int _noWoodWarnCooldownTicks;
     private int _idleStrollCooldownTicks = 240;
+    private int _giftCooldownTicks = 1200;
+    private int _giftsDroppedToday;
     private Point? _strollTargetTile;
     private int _walkAnimTicks;
     private bool _movedThisTick;
@@ -268,6 +270,8 @@ public sealed class CompanionController
         _fishingState.CheatCountToday = 0;
         _fishingState.RecentlyCheated = false;
         _fishingState.IsFishing = false;
+        _giftsDroppedToday = 0;
+        _giftCooldownTicks = 900;
     }
 
     public void OnPlayerWarped(GameLocation newLocation)
@@ -616,6 +620,9 @@ public sealed class CompanionController
         if (_noWoodWarnCooldownTicks > 0)
             _noWoodWarnCooldownTicks--;
 
+        if (_giftCooldownTicks > 0)
+            _giftCooldownTicks--;
+
         // Auto-join fishing if 大肥鱼 is with player near water and player casts a rod!
         if (_taskKind is TaskKind.FollowPlayer or TaskKind.Idle
             && Game1.player != null
@@ -814,35 +821,38 @@ public sealed class CompanionController
             }
         }
 
-        // 6. Clear safe debris across the farm (expanding outward from farmhouse, peeling outside-in!)
+        // 6. Clear safe debris within comfortable radius of farmhouse OR player's current spot (keeps her nearby!)
         if (_config.AutoClearDebris)
         {
             Point home = farm.GetMainFarmHouseEntry();
-            int radius = Math.Max(20, _config.AutoClearRadius);
-            var debris = new List<(float distToHome, Point pt)>();
+            int homeRadius = Math.Max(12, _config.AutoClearRadius);
+            bool playerOnFarm = Game1.player?.currentLocation == farm;
+            Vector2 playerVec = playerOnFarm ? Game1.player!.Tile : new Vector2(home.X, home.Y);
+            var debris = new List<(float score, Point pt)>();
             foreach (var pair in farm.objects.Pairs)
             {
                 if (ClassifyClearableDebris(pair.Value) == null)
                     continue;
                 float dHome = Vector2.Distance(pair.Key, new Vector2(home.X, home.Y));
-                if (dHome > radius)
+                float dPlayer = playerOnFarm ? Vector2.Distance(pair.Key, playerVec) : float.MaxValue;
+                if (dHome > homeRadius && dPlayer > 16f)
                     continue;
                 Point pt = new((int)pair.Key.X, (int)pair.Key.Y);
                 if (HasWalkableNeighbor(farm, pt))
-                    debris.Add((dHome, pt));
+                    debris.Add((Math.Min(dHome, dPlayer), pt));
             }
             if (debris.Count > 0)
             {
                 var nearestBatch = debris
-                    .OrderBy(x => x.distToHome)
-                    .Take(16)
+                    .OrderBy(x => x.score)
+                    .Take(12)
                     .Select(x => x.pt)
                     .ToList();
-                EnqueueOrdered(cur, nearestBatch, maxCount: 12);
+                EnqueueOrdered(cur, nearestBatch, maxCount: 10);
                 _currentTaskIsAuto = true;
                 _taskKind = TaskKind.ClearDebris;
-                _monitor.Log($"Auto-work: clearing {nearestBatch.Count} debris tiles from ({cur.X},{cur.Y}).", LogLevel.Trace);
-                Speak("农田搞定啦，我去开荒清杂物！");
+                _monitor.Log($"Auto-work: clearing {nearestBatch.Count} nearby debris tiles from ({cur.X},{cur.Y}).", LogLevel.Trace);
+                Speak("农田搞定啦，我去附近清一清杂物！");
                 return;
             }
         }
@@ -1104,6 +1114,7 @@ public sealed class CompanionController
                     Speak(doneMsg);
                     if (!_currentTaskIsAuto)
                         _chatAnnounce(doneMsg);
+                    MaybeTossRandomGift(farm, chance: 0.28);
                 }
                 ClearTaskState();
                 _autoThinkCooldownTicks = 90;
@@ -1326,8 +1337,8 @@ public sealed class CompanionController
             return;
         }
 
-        // If player walked away (> 6 tiles), walk briskly to catch up near player
-        if (dist > 6)
+        // If player walked away (> 5 tiles), walk briskly to catch up near player
+        if (dist > 5)
         {
             _strollTargetTile = null;
             if (_walkPath.Count == 0 && _repathCooldownTicks == 0)
@@ -1339,7 +1350,13 @@ public sealed class CompanionController
             return;
         }
 
-        // Within comfortable radius (<= 6 tiles): leisurely stroll around player every 4–7 seconds!
+        // Occasionally pull out a surprise gift and toss it on the ground while hanging out nearby!
+        if (_giftCooldownTicks == 0 && dist <= 5)
+        {
+            MaybeTossRandomGift(loc, chance: 0.45);
+        }
+
+        // Within comfortable radius (<= 5 tiles): leisurely stroll around player every 4–7 seconds!
         if (_strollTargetTile.HasValue)
         {
             Point st = _strollTargetTile.Value;
@@ -1360,8 +1377,8 @@ public sealed class CompanionController
             return;
         }
 
-        // Pick a cute random walkable spot 2–5 tiles around the player
-        Point? wander = PickRandomStrollSpotNear(loc, pTile, minR: 2, maxR: 5);
+        // Pick a cute random walkable spot 2–4 tiles around the player
+        Point? wander = PickRandomStrollSpotNear(loc, pTile, minR: 2, maxR: 4);
         if (wander.HasValue && BuildPath(loc, cur, wander.Value, stopAdjacent: false))
         {
             _strollTargetTile = wander.Value;
@@ -1396,16 +1413,43 @@ public sealed class CompanionController
         if (_config.AutoClearDebris)
         {
             Point home = farm.GetMainFarmHouseEntry();
-            int radius = Math.Max(20, _config.AutoClearRadius);
+            int homeRadius = Math.Max(12, _config.AutoClearRadius);
+            bool playerOnFarm = Game1.player?.currentLocation == farm;
+            Vector2 playerVec = playerOnFarm ? Game1.player!.Tile : new Vector2(home.X, home.Y);
             foreach (var pair in farm.objects.Pairs)
             {
                 if (ClassifyClearableDebris(pair.Value) == null) continue;
-                if (Vector2.Distance(pair.Key, new Vector2(home.X, home.Y)) > radius) continue;
+                float dHome = Vector2.Distance(pair.Key, new Vector2(home.X, home.Y));
+                float dPlayer = playerOnFarm ? Vector2.Distance(pair.Key, playerVec) : float.MaxValue;
+                if (dHome > homeRadius && dPlayer > 16f) continue;
                 if (HasWalkableNeighbor(farm, new Point((int)pair.Key.X, (int)pair.Key.Y)))
                     return true;
             }
         }
         return false;
+    }
+
+    private void MaybeTossRandomGift(GameLocation loc, double chance)
+    {
+        if (!_config.RandomGiftsEnabled || _npc == null || _giftCooldownTicks > 0)
+            return;
+        if (_giftsDroppedToday >= _config.MaxDailyGifts)
+            return;
+        if (Game1.player?.currentLocation != loc)
+            return;
+        if (Vector2.Distance(_npc.Tile, Game1.player.Tile) > 10f)
+            return;
+
+        _giftCooldownTicks = Game1.random.Next(3600, 6000); // ~60–100s between gift checks
+        if (Game1.random.NextDouble() > chance)
+            return;
+
+        var (dropped, msg) = WhaleGiftModule.TryDropRandomGift(_npc, loc, ref _giftsDroppedToday, _config.MaxDailyGifts);
+        if (dropped && !string.IsNullOrEmpty(msg))
+        {
+            Speak(msg);
+            _chatAnnounce(msg);
+        }
     }
 
     private static Point? PickRandomStrollSpotNear(GameLocation loc, Point center, int minR, int maxR)
@@ -2094,7 +2138,8 @@ public sealed class CompanionController
         int[] dx = { 1, -1, 0, 0 };
         int[] dy = { 0, 0, 1, -1 };
         int expanded = 0;
-        const int maxNodes = 4500;
+        const int maxNodes = 1600;
+        const int maxRange = 32;
         Point? reached = null;
 
         while (open.Count > 0 && expanded < maxNodes)
@@ -2112,6 +2157,8 @@ public sealed class CompanionController
             for (int i = 0; i < 4; i++)
             {
                 Point nxt = new(cur.X + dx[i], cur.Y + dy[i]);
+                if (Math.Abs(nxt.X - start.X) > maxRange || Math.Abs(nxt.Y - start.Y) > maxRange)
+                    continue;
                 if (!IsLocationTileWalkable(loc, nxt))
                     continue;
 
