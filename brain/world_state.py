@@ -9,6 +9,7 @@ ALLOWED_ACTIONS = (
     "none",
     "water_crops",
     "harvest_crops",
+    "plant_crops",
     "deposit_items",
     "clear_debris",
     "tend_animals",
@@ -154,6 +155,7 @@ def build_compact_llm_context(state: Dict[str, Any]) -> Dict[str, Any]:
         "machine_whitelist": state.get("machine_whitelist") or {},
         "calendar_brief": state.get("calendar_brief") or {},
         "pierre_shop": state.get("pierre_shop") or {},
+        "available_seeds": state.get("available_seeds") or [],
         "chests": chests_compact,
         "quests": (state.get("quests") or [])[:8],
         "recent_chat": (state.get("recent_chat") or [])[-8:],
@@ -271,6 +273,58 @@ def validate_and_resolve(
             reasons.append("Player is not currently inside the Mines or Skull Cavern")
             return False, reasons, {"type": "none"}
         return (len(reasons) == 0), reasons, {"type": "mine_escort"}
+
+    if act_type == "plant_crops":
+        seeds = state.get("available_seeds") or []
+        if not seeds:
+            reasons.append("No seeds available in companion bag, Farm chests, or player inventory")
+            return False, reasons, {"type": "none"}
+
+        seed_query = str(action.get("item") or action.get("crop") or "").strip()
+        q_low = _norm(seed_query)
+        matched = None
+        if not q_low or q_low in ("any", "all", "全部", "种子"):
+            matched = seeds[0]
+        else:
+            for s in seeds:
+                cid = _norm(str(s.get("id", "")))
+                cname = _norm(str(s.get("name", "")))
+                cdisp = _norm(str(s.get("display_name", "")))
+                base = cdisp.replace("种子", "").strip()
+                if q_low in (cid, cname, cdisp) or (q_low in cdisp or q_low in cname or (base and base in q_low)):
+                    matched = s
+                    break
+
+        if matched is None:
+            avail = [f"{s.get('display_name') or s.get('name')}({s.get('count')})" for s in seeds[:8]]
+            reasons.append(f"No matching seeds for '{seed_query}'. Available seeds: {', '.join(avail)}")
+            return False, reasons, {"type": "none"}
+
+        avail_cnt = int(matched.get("count", 0))
+        req_qty_raw = action.get("qty") or action.get("max_count")
+        try:
+            qty = int(req_qty_raw) if req_qty_raw is not None else min(avail_cnt, 20)
+        except (TypeError, ValueError):
+            qty = min(avail_cnt, 20)
+        qty = max(1, min(60, avail_cnt, qty))
+
+        area = action.get("area")
+        area_str = str(area).strip() if isinstance(area, str) else None
+        use_fert = action.get("use_fertilizer")
+        if use_fert is not None and not isinstance(use_fert, bool):
+            use_fert = True
+
+        return (
+            len(reasons) == 0,
+            reasons,
+            {
+                "type": "plant_crops",
+                "item": str(matched.get("display_name") or matched.get("name")),
+                "qty": qty,
+                "area": area_str,
+                "use_fertilizer": True if use_fert is None else use_fert,
+            },
+        )
 
     if act_type == "tend_animals":
         animals = state.get("animals") or {}

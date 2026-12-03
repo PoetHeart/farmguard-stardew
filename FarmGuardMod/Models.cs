@@ -108,6 +108,9 @@ public sealed class FarmStateSnapshot
     [JsonPropertyName("pierre_shop")]
     public PierreShopSnapshot PierreShop { get; set; } = new();
 
+    [JsonPropertyName("available_seeds")]
+    public List<AvailableSeedDto> AvailableSeeds { get; set; } = new();
+
     [JsonPropertyName("chests")]
     public List<ChestSnapshot> Chests { get; set; } = new();
 
@@ -265,6 +268,21 @@ public sealed class ShopItemSnapshot
     public int Price { get; set; }
 }
 
+public sealed class AvailableSeedDto
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = "";
+
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = "";
+
+    [JsonPropertyName("display_name")]
+    public string DisplayName { get; set; } = "";
+
+    [JsonPropertyName("count")]
+    public int Count { get; set; }
+}
+
 public sealed class FishingStateDto
 {
     [JsonPropertyName("is_fishing")]
@@ -380,6 +398,12 @@ public sealed class ResolvedAction
 
     [JsonPropertyName("qty")]
     public int? Qty { get; set; }
+
+    [JsonPropertyName("area")]
+    public string? Area { get; set; }
+
+    [JsonPropertyName("use_fertilizer")]
+    public bool? UseFertilizer { get; set; }
 
     [JsonPropertyName("chest_id")]
     public string? ChestId { get; set; }

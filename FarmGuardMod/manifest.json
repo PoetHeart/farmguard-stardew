@@ -1,7 +1,7 @@
 {
   "Name": "FarmGuard AI Companion",
   "Author": "Alec",
-  "Version": "0.1.0",
+  "Version": "1.0.0",
   "Description": "State-grounded AI co-op farmhand companion powered by FarmGuard Python brain.",
   "UniqueID": "Alec.FarmGuardCompanion",
   "EntryDll": "FarmGuardMod.dll",

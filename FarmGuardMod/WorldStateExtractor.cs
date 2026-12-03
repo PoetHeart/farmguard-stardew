@@ -132,6 +132,16 @@ public static class WorldStateExtractor
                 WorkingCount = machineSummary.WorkingCount,
                 ReadyByType = machineSummary.ReadyByType
             };
+
+            snap.AvailableSeeds = AutoPlantModule.ScanAvailableSeeds(farm, companion.RawBag)
+                .Select(s => new AvailableSeedDto
+                {
+                    Id = s.ItemId,
+                    Name = s.Name,
+                    DisplayName = s.DisplayName,
+                    Count = s.Count
+                })
+                .ToList();
         }
 
         snap.MachineWhitelist = new MachineWhitelistSnapshot

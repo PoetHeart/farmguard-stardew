@@ -33,6 +33,7 @@ public sealed class ModEntry : Mod
         _http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         _companion = new CompanionController(Monitor, _config, PostCompanionChat, () => Helper.WriteConfig(_config));
 
+        helper.Events.GameLoop.GameLaunched += OnGameLaunched;
         helper.Events.Content.AssetRequested += OnAssetRequested;
         helper.Events.GameLoop.SaveLoaded += OnSaveLoaded;
         helper.Events.GameLoop.DayStarted += OnDayStarted;
@@ -55,6 +56,55 @@ public sealed class ModEntry : Mod
             (_, _) => Monitor.Log(_companion.GetDebugStatusLine(), LogLevel.Info));
 
         Monitor.Log($"FarmGuard AI Companion loaded! BrainUrl={_config.BrainUrl}, DirectChat={_config.DirectChatEnabled}", LogLevel.Info);
+    }
+
+    private void OnGameLaunched(object? sender, GameLaunchedEventArgs e)
+    {
+        var gmcm = Helper.ModRegistry.GetApi<IGenericModConfigMenuApi>("spacechase0.GenericModConfigMenu");
+        if (gmcm == null)
+            return;
+
+        gmcm.Register(
+            mod: ModManifest,
+            reset: () => _config = new ModConfig(),
+            save: () => Helper.WriteConfig(_config));
+
+        gmcm.AddSectionTitle(ModManifest, () => "基础与外观");
+        gmcm.AddTextOption(ModManifest, () => _config.CompanionName, v => _config.CompanionName = v, () => "AI 队友名字");
+        gmcm.AddTextOption(ModManifest, () => _config.BrainUrl, v => _config.BrainUrl = v, () => "Python 大脑地址");
+        gmcm.AddBoolOption(ModManifest, () => _config.UseHdSprite, v => _config.UseHdSprite = v, () => "启用高清日系像素小人");
+        gmcm.AddNumberOption(ModManifest, () => _config.HdSpriteScale, v => _config.HdSpriteScale = v, () => "高清小人缩放比例", min: 0.6f, max: 1.5f, interval: 0.05f);
+        gmcm.AddBoolOption(ModManifest, () => _config.DirectChatEnabled, v => _config.DirectChatEnabled = v, () => "聊天框直接打字触发（免前缀）");
+        gmcm.AddTextOption(ModManifest, () => _config.ChatPrefix, v => _config.ChatPrefix = v, () => "前缀触发词（关闭直聊时生效）");
+        gmcm.AddBoolOption(ModManifest, () => _config.MorningBriefEnabled, v => _config.MorningBriefEnabled = v, () => "每日晨报（生日/献祭/运势）");
+
+        gmcm.AddSectionTitle(ModManifest, () => "农场自主托管");
+        gmcm.AddBoolOption(ModManifest, () => _config.AutoWorkEnabled, v => _companion.SetAutoWork(v), () => "自主干活总开关");
+        gmcm.AddBoolOption(ModManifest, () => _config.AutoClearDebris, v => _config.AutoClearDebris = v, () => "自动安全开荒（杂草/树枝/石头）");
+        gmcm.AddNumberOption(ModManifest, () => _config.AutoClearRadius, v => _config.AutoClearRadius = v, () => "农舍周边开荒半径（格）", min: 10, max: 90, interval: 2);
+        gmcm.AddBoolOption(ModManifest, () => _config.AutoAnimals, v => _config.AutoAnimals = v, () => "自动畜牧照料（摸动物/补草/收产）");
+        gmcm.AddBoolOption(ModManifest, () => _config.AutoMachines, v => _config.AutoMachines = v, () => "自动收加工机器成品");
+        gmcm.AddBoolOption(ModManifest, () => _config.AutoRefillMachines, v => _config.AutoRefillMachines = v, () => "按安全白名单自动补料");
+        gmcm.AddBoolOption(ModManifest, () => _config.SkipHighQualityRefill, v => _config.SkipHighQualityRefill = v, () => "补料默认避开金星/紫星品质");
+        gmcm.AddBoolOption(ModManifest, () => _config.AutoBuildChestWhenFull, v => _config.AutoBuildChestWhenFull = v, () => "满箱自动扣 50 木材造新箱子");
+
+        gmcm.AddSectionTitle(ModManifest, () => "陪玩、蓝鲸彩蛋与矿洞护航");
+        gmcm.AddBoolOption(ModManifest, () => _config.FollowAcrossMaps, v => _companion.SetFollowAcrossMaps(v), () => "跨地图随行陪玩");
+        gmcm.AddBoolOption(ModManifest, () => _config.AutoForage, v => _config.AutoForage = v, () => "室外自动野外采集");
+        gmcm.AddBoolOption(ModManifest, () => _config.AutoTrashCans, v => _config.AutoTrashCans = v, () => "防社死翻镇上垃圾桶");
+        gmcm.AddBoolOption(ModManifest, () => _config.WhaleFishingBuff, v => _config.WhaleFishingBuff = v, () => "蓝鲸钓鱼超级加成与作弊彩蛋");
+        gmcm.AddBoolOption(ModManifest, () => _config.MineCombatAssist, v => _config.MineCombatAssist = v, () => "矿洞协助打怪护航");
+        gmcm.AddBoolOption(ModManifest, () => _config.RandomGiftsEnabled, v => _config.RandomGiftsEnabled = v, () => "随机掏宝扔地上 & 背对作弊彩蛋");
+        gmcm.AddNumberOption(ModManifest, () => _config.MaxDailyGifts, v => _config.MaxDailyGifts = v, () => "每日随机礼物上限", min: 0, max: 15, interval: 1);
+        gmcm.AddNumberOption(ModManifest, () => _config.MoveSpeed, v => _config.MoveSpeed = v, () => "移动速度", min: 2.0f, max: 6.0f, interval: 0.2f);
+
+        gmcm.AddSectionTitle(ModManifest, () => "快捷键绑定");
+        gmcm.AddKeybind(ModManifest, () => _config.SummonKey, v => _config.SummonKey = v, () => "召唤大肥鱼到身边");
+        gmcm.AddKeybind(ModManifest, () => _config.ToggleChatKey, v => _config.ToggleChatKey = v, () => "切换直聊 / 前缀模式");
+        gmcm.AddKeybind(ModManifest, () => _config.ToggleAutoWorkKey, v => _config.ToggleAutoWorkKey = v, () => "开关自主干活");
+        gmcm.AddKeybind(ModManifest, () => _config.ToggleFollowMapKey, v => _config.ToggleFollowMapKey = v, () => "切换留守农场 / 跨图随行");
+
+        Monitor.Log("Registered FarmGuard Chinese settings menu in GMCM!", LogLevel.Info);
     }
 
     private void OnAssetRequested(object? sender, AssetRequestedEventArgs e)

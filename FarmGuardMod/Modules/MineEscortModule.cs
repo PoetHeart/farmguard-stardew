@@ -135,6 +135,24 @@ public static class MineEscortModule
             who: Game1.player);
 
         mine.playSound("swordswipe", monster.Tile);
+        mine.playSound("waterSlosh", monster.Tile);
+
+        // Blue-whale water-wave slash VFX burst around the target monster!
+        Vector2 mPos = monster.Position;
+        mine.temporarySprites.Add(new TemporaryAnimatedSprite(
+            28,
+            new Vector2(mPos.X - 16f, mPos.Y - 16f),
+            Color.DeepSkyBlue,
+            8,
+            false,
+            50f));
+        mine.temporarySprites.Add(new TemporaryAnimatedSprite(
+            13,
+            new Vector2(mPos.X + 12f, mPos.Y - 8f),
+            Color.LightCyan,
+            8,
+            true,
+            55f));
         return true;
     }
 

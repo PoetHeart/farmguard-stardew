@@ -102,6 +102,9 @@ SAMPLE_STATE = {
             {"id": "474", "name": "Cauliflower Seeds", "display_name": "花椰菜种子", "price": 80},
         ],
     },
+    "available_seeds": [
+        {"id": "472", "name": "Parsnip Seeds", "display_name": "防风草种子", "count": 15},
+    ],
     "chests": [
         {"id": "chest_64_14", "x": 64, "y": 14, "free_slots": 30, "items": {"Wood": 25, "紫水晶": 2}},
     ],
@@ -174,12 +177,24 @@ def main() -> None:
     ok, reasons, _ = validate_and_resolve(full_chest_no_wood, {"action": {"type": "deposit_items", "item": "防风草"}, "claimed_items": []})
     assert not ok and "20/50 Wood" in reasons[0]
 
-    # 8. Offline fallback sanity
+    # 8. One-stop planting check (available seed succeeds, missing seed rejects)
+    ok, _, act = validate_and_resolve(
+        SAMPLE_STATE,
+        {"action": {"type": "plant_crops", "item": "防风草", "qty": 10, "area": "south"}, "claimed_items": []},
+    )
+    assert ok and act["type"] == "plant_crops" and act["qty"] == 10 and act["area"] == "south"
+    ok, reasons, _ = validate_and_resolve(
+        SAMPLE_STATE,
+        {"action": {"type": "plant_crops", "item": "杨桃", "qty": 5}, "claimed_items": []},
+    )
+    assert not ok and "No matching seeds" in reasons[0]
+
+    # 9. Offline fallback sanity
     offline_llm = StardewLLMClient(api_key="")
     res = run_grounded_turn("帮我开荒", SAMPLE_STATE, offline_llm)
     assert res["ok"] and res["action"]["type"] == "clear_debris"
 
-    print("ALL 16 PHASE 1-5 BRAIN TESTS PASSED!")
+    print("ALL 18 PHASE 1-5 + V1.0 BRAIN TESTS PASSED!")
 
 
 if __name__ == "__main__":

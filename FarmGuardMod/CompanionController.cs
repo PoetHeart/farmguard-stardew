@@ -24,6 +24,11 @@ public sealed class FarmGuardNpc : NPC
 
     public int WalkAnimFrame { get; set; }
     public int CuteReactionTicks { get; set; }
+    public bool IsDrawingFishingLine { get; set; }
+    public Point FishingWaterTile { get; set; }
+    public bool FishingAboutToBite { get; set; }
+    public int WaveSlashTicks { get; set; }
+    public Vector2 WaveSlashTargetWorld { get; set; }
 
     public FarmGuardNpc(
         AnimatedSprite sprite,
@@ -126,6 +131,96 @@ public sealed class FarmGuardNpc : NPC
                 SpriteEffects.None,
                 layerDepth + 0.0005f);
         }
+
+        // Real fishing rod, curved swaying fishing line & bobbing red-and-white float!
+        if (IsDrawingFishingLine)
+        {
+            DrawFishingLineAndBobber(b, layerDepth + 0.0008f);
+        }
+
+        // Translucent ocean-blue whale-wave slash arc when attacking monsters in Mines!
+        if (WaveSlashTicks > 0)
+        {
+            DrawWhaleWaveSlash(b, layerDepth + 0.001f);
+        }
+    }
+
+    private void DrawFishingLineAndBobber(SpriteBatch b, float depth)
+    {
+        double t = Game1.currentGameTime.TotalGameTime.TotalSeconds;
+        Vector2 handWorld = this.FacingDirection switch
+        {
+            1 => new Vector2(this.Position.X + 54f, this.Position.Y - 8f),
+            3 => new Vector2(this.Position.X + 10f, this.Position.Y - 8f),
+            0 => new Vector2(this.Position.X + 32f, this.Position.Y - 26f),
+            _ => new Vector2(this.Position.X + 36f, this.Position.Y + 4f)
+        };
+        Vector2 rodTipWorld = this.FacingDirection switch
+        {
+            1 => handWorld + new Vector2(30f, -26f),
+            3 => handWorld + new Vector2(-30f, -26f),
+            0 => handWorld + new Vector2(10f, -34f),
+            _ => handWorld + new Vector2(18f, -18f)
+        };
+
+        float bobY = FishingAboutToBite
+            ? (float)Math.Sin(t * 28.0) * 6f
+            : (float)Math.Sin(t * 4.2) * 3f;
+        Vector2 bobberWorld = new(
+            FishingWaterTile.X * 64f + 32f,
+            FishingWaterTile.Y * 64f + 32f + bobY);
+
+        Vector2 handScreen = Game1.GlobalToLocal(Game1.viewport, handWorld);
+        Vector2 tipScreen = Game1.GlobalToLocal(Game1.viewport, rodTipWorld);
+        Vector2 bobScreen = Game1.GlobalToLocal(Game1.viewport, bobberWorld);
+
+        // Bamboo fishing rod shaft
+        Utility.drawLineWithScreenCoordinates((int)handScreen.X, (int)handScreen.Y, (int)tipScreen.X, (int)tipScreen.Y, b, new Color(168, 118, 56), depth);
+        Utility.drawLineWithScreenCoordinates((int)handScreen.X, (int)handScreen.Y + 1, (int)tipScreen.X, (int)tipScreen.Y + 1, b, new Color(115, 74, 30), depth);
+
+        // Gently curved 6-segment fishing line swaying in the breeze
+        Vector2 prev = tipScreen;
+        float sag = FishingAboutToBite ? 4f : 16f + (float)Math.Sin(t * 3.0) * 3f;
+        for (int i = 1; i <= 6; i++)
+        {
+            float u = i / 6f;
+            Vector2 pt = Vector2.Lerp(tipScreen, bobScreen, u);
+            pt.Y += 4f * u * (1f - u) * sag;
+            Utility.drawLineWithScreenCoordinates((int)prev.X, (int)prev.Y, (int)pt.X, (int)pt.Y, b, Color.White * 0.85f, depth);
+            prev = pt;
+        }
+
+        // Cute red-and-white pixel bobber + translucent water ring
+        b.Draw(Game1.staminaRect, new Microsoft.Xna.Framework.Rectangle((int)bobScreen.X - 8, (int)bobScreen.Y + 4, 16, 4), null, Color.LightSkyBlue * 0.65f, 0f, Vector2.Zero, SpriteEffects.None, depth - 0.0001f);
+        b.Draw(Game1.staminaRect, new Microsoft.Xna.Framework.Rectangle((int)bobScreen.X - 4, (int)bobScreen.Y - 6, 8, 6), null, Color.Crimson, 0f, Vector2.Zero, SpriteEffects.None, depth + 0.0001f);
+        b.Draw(Game1.staminaRect, new Microsoft.Xna.Framework.Rectangle((int)bobScreen.X - 4, (int)bobScreen.Y, 8, 5), null, Color.White, 0f, Vector2.Zero, SpriteEffects.None, depth + 0.0001f);
+    }
+
+    private void DrawWhaleWaveSlash(SpriteBatch b, float depth)
+    {
+        float progress = 1f - (WaveSlashTicks / 16f);
+        float alpha = Math.Max(0f, 1f - progress);
+        Vector2 startW = new(this.Position.X + 32f, this.Position.Y + 16f);
+        Vector2 midW = Vector2.Lerp(startW, WaveSlashTargetWorld, Math.Min(1f, 0.35f + progress * 0.75f));
+        Vector2 dir = WaveSlashTargetWorld - startW;
+        if (dir.LengthSquared() < 1f) dir = new Vector2(1f, 0f);
+        dir.Normalize();
+        Vector2 perp = new(-dir.Y, dir.X);
+
+        Vector2 prev = Vector2.Zero;
+        for (int i = -3; i <= 3; i++)
+        {
+            float frac = i / 3f;
+            Vector2 arcW = midW + perp * (frac * 46f) + dir * ((1f - frac * frac) * 24f);
+            Vector2 arcS = Game1.GlobalToLocal(Game1.viewport, arcW);
+            if (i > -3)
+            {
+                Utility.drawLineWithScreenCoordinates((int)prev.X, (int)prev.Y, (int)arcS.X, (int)arcS.Y, b, Color.DeepSkyBlue * alpha, depth);
+                Utility.drawLineWithScreenCoordinates((int)prev.X, (int)prev.Y - 2, (int)arcS.X, (int)arcS.Y - 2, b, Color.LightCyan * alpha, depth + 0.0001f);
+                Utility.drawLineWithScreenCoordinates((int)prev.X, (int)prev.Y + 2, (int)arcS.X, (int)arcS.Y + 2, b, Color.DodgerBlue * alpha, depth);
+            }
+            prev = arcS;
+        }
     }
 
     public override bool checkAction(Farmer who, GameLocation l)
@@ -161,6 +256,7 @@ public sealed class CompanionController
         Idle,
         WaterCrops,
         HarvestCrops,
+        PlantCrops,
         ClearDebris,
         TendAnimals,
         CollectMachines,
@@ -189,6 +285,9 @@ public sealed class CompanionController
     private ForageTarget? _currentForageTarget;
     private string? _depositItemFilter;
     private Point? _depositChestTile;
+    private string? _plantSeedId;
+    private bool _plantUseFertilizer = true;
+    private int _plantFertilizedCount;
 
     private int _actionCooldownTicks;
     private int _stuckTicks;
@@ -219,12 +318,14 @@ public sealed class CompanionController
     public bool IsBusy => _taskKind != TaskKind.Idle;
     public bool IsAutoWorkActive => _config.AutoWorkEnabled && !_userPausedAutoWork;
     public WhaleFishingState FishingState => _fishingState;
+    public IReadOnlyList<Item> RawBag => _bag;
 
     public string CurrentTaskSummary => _taskKind switch
     {
         TaskKind.Idle => IsAutoWorkActive ? "idle (auto-work ready)" : "idle",
         TaskKind.WaterCrops => $"watering ({_actionTargets.Count} left)",
         TaskKind.HarvestCrops => $"harvesting ({_actionTargets.Count} left)",
+        TaskKind.PlantCrops => $"planting ({_actionTargets.Count} left)",
         TaskKind.ClearDebris => $"clearing debris ({_actionTargets.Count} left)",
         TaskKind.TendAnimals => "tending_animals",
         TaskKind.CollectMachines => "collecting_machines",
@@ -464,6 +565,35 @@ public sealed class CompanionController
                     _taskKind = TaskKind.HarvestCrops;
                 return;
 
+            case "plant_crops":
+                {
+                    EnsureOnFarm();
+                    Farm? f = Game1.getFarm();
+                    if (f == null) return;
+                    string? seedId = AutoPlantModule.ResolveSeedId(f, _bag, action.Item ?? "");
+                    if (string.IsNullOrEmpty(seedId))
+                    {
+                        Speak("箱子和背包里都找不到对应的种子哦！");
+                        return;
+                    }
+                    int count = Math.Max(1, Math.Min(60, action.Qty ?? 15));
+                    Point anchor = Game1.player?.currentLocation == f ? Game1.player.TilePoint : GetTilePoint();
+                    var tiles = AutoPlantModule.FindPlantableTiles(f, anchor, action.Area, count);
+                    if (tiles.Count == 0)
+                    {
+                        Speak("附近找不到可以翻地播种的空地哦！");
+                        return;
+                    }
+                    ClearTaskState();
+                    _currentTaskIsAuto = false;
+                    _plantSeedId = seedId;
+                    _plantUseFertilizer = action.UseFertilizer ?? true;
+                    _plantFertilizedCount = 0;
+                    EnqueueOrdered(GetTilePoint(), tiles, count);
+                    _taskKind = TaskKind.PlantCrops;
+                    return;
+                }
+
             case "clear_debris":
                 EnsureOnFarm();
                 ClearTaskState();
@@ -640,6 +770,11 @@ public sealed class CompanionController
         if (_sneakCheatCooldownTicks > 0)
             _sneakCheatCooldownTicks--;
 
+        if (_npc.WaveSlashTicks > 0)
+            _npc.WaveSlashTicks--;
+
+        _npc.IsDrawingFishingLine = false;
+
         if (_npc.CuteReactionTicks > 0)
         {
             _npc.CuteReactionTicks--;
@@ -694,6 +829,11 @@ public sealed class CompanionController
 
             case TaskKind.HarvestCrops:
                 if (loc is Farm f2) TickBatchTileTask(f2, TaskKind.HarvestCrops);
+                else ClearTaskState();
+                break;
+
+            case TaskKind.PlantCrops:
+                if (loc is Farm fPlant) TickBatchTileTask(fPlant, TaskKind.PlantCrops);
                 else ClearTaskState();
                 break;
 
@@ -1026,6 +1166,9 @@ public sealed class CompanionController
         }
 
         FaceTile(_npc.TilePoint, _fishingState.WaterTile);
+        _npc.IsDrawingFishingLine = true;
+        _npc.FishingWaterTile = _fishingState.WaterTile;
+        _npc.FishingAboutToBite = _fishingCatchCooldownTicks <= 45;
 
         if (_fishingCatchCooldownTicks > 0)
         {
@@ -1098,7 +1241,11 @@ public sealed class CompanionController
                     FaceTile(cur, mTile);
                     if (_mineAttackCooldownTicks == 0)
                     {
-                        MineEscortModule.AttackMonster(mine, threat);
+                        if (MineEscortModule.AttackMonster(mine, threat))
+                        {
+                            _npc.WaveSlashTicks = 16;
+                            _npc.WaveSlashTargetWorld = new Vector2(threat.Position.X + 32f, threat.Position.Y + 32f);
+                        }
                         _mineAttackCooldownTicks = 38;
                     }
                     return;
@@ -1143,6 +1290,9 @@ public sealed class CompanionController
                     string doneMsg = kind switch
                     {
                         TaskKind.HarvestCrops => $"收割完成！共收获了 {_completedCount} 株作物，放我包里啦。",
+                        TaskKind.PlantCrops => _plantFertilizedCount > 0
+                            ? $"翻地播种一条龙完成！种好并浇水 {_completedCount} 块地（顺手施了 {_plantFertilizedCount} 份肥）！"
+                            : $"翻地播种一条龙完成！共种好并浇水 {_completedCount} 块地！",
                         TaskKind.ClearDebris => $"开荒清完 {_completedCount} 处杂物，材料都收进我包里啦！",
                         _ => $"浇水完成！共浇了 {_completedCount} 块地。"
                     };
@@ -1171,6 +1321,7 @@ public sealed class CompanionController
             bool didWork = kind switch
             {
                 TaskKind.HarvestCrops => TryHarvestTile(farm, target),
+                TaskKind.PlantCrops => TryPlantTile(farm, target),
                 TaskKind.ClearDebris => TryClearDebrisTile(farm, target),
                 _ => TryWaterTile(farm, target)
             };
@@ -1760,6 +1911,17 @@ public sealed class CompanionController
         if (Game1.player.currentLocation == farm)
             farm.playSound("harvest", key);
         return true;
+    }
+
+    private bool TryPlantTile(Farm farm, Point tile)
+    {
+        if (string.IsNullOrEmpty(_plantSeedId))
+            return false;
+        bool ok = AutoPlantModule.TryTillFertilizePlantAndWater(
+            farm, tile, _plantSeedId, _bag, _plantUseFertilizer, out bool usedFert);
+        if (ok && usedFert)
+            _plantFertilizedCount++;
+        return ok;
     }
 
     private bool TryClearDebrisTile(Farm farm, Point tile)
@@ -2430,16 +2592,23 @@ public sealed class CompanionController
     private string GetRightClickBubble()
     {
         int bagCount = _bag.Sum(i => i.Stack);
-        if (_fishingState.RecentlyCheated)
+        // Stardew 2x2 portrait codes: $0=Neutral smile, $h=Happy energetic, $s=Worried, $u=Shy "Ehei~"
+        if (_fishingState.RecentlyCheated || (_npc != null && _npc.CuteReactionTicks > 0))
         {
             _fishingState.RecentlyCheated = false;
-            return $"诶嘿~ (・ω<) 刚才那条{_fishingState.LastCheatItem}是它自己游过来的啦！蓝鲸的事怎么能叫作弊呢~（包里现有 {bagCount} 件）";
+            return $"诶嘿~ (・ω<) 刚才那次「{_fishingState.LastCheatItem}」只是蓝鲸的海洋亲和力啦，不算作弊哦！（包里现有 {bagCount} 件）$u";
+        }
+        if (Game1.player != null && Game1.player.currentLocation is MineShaft && Game1.player.health < Game1.player.maxHealth * 0.5f)
+        {
+            string? food = MineEscortModule.FindBestFoodInPlayerInventory();
+            string tip = !string.IsNullOrEmpty(food) ? $"快吃背包里的「{food}」回血！" : "注意躲怪别受伤呀！";
+            return $"你血量只剩 {Game1.player.health}/{Game1.player.maxHealth} 了，我好担心… {tip}$s";
         }
         string autoLabel = IsAutoWorkActive ? "自主干活：开" : "自主干活：关";
         string followLabel = _config.FollowAcrossMaps ? "随行出门：开" : "留守农场";
         return _taskKind == TaskKind.Idle
-            ? $"按 T 聊天就能吩咐我！（{autoLabel}｜{followLabel}｜包里 {bagCount} 件）"
-            : $"正在忙：{CurrentTaskSummary}（{autoLabel}｜{followLabel}｜包里 {bagCount} 件）";
+            ? $"按 T 聊天就能吩咐我！（{autoLabel}｜{followLabel}｜包里 {bagCount} 件）$0"
+            : $"干劲满满！正在忙：{CurrentTaskSummary}（{autoLabel}｜{followLabel}｜包里 {bagCount} 件）$h";
     }
 
     private void ClearTaskState()
